@@ -1,0 +1,6 @@
+{
+  "name": "inline-image-preview",
+  "owner": { "name": "Jean Brito" },
+  "description": "Shows the images that Claude names in a reply, in the terminal.",
+  "plugins": [{ "name": "inline-image-preview", "source": "./" }]
+}

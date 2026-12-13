@@ -1,0 +1,11 @@
+{
+  "name": "inline-image-preview",
+  "version": "0.3.0",
+  "description": "Shows the images that Claude names in a reply, under the reply, in the terminal. A click opens a full-window gallery.",
+  "author": { "name": "Jean Brito", "url": "https://github.com/jeanfbrito" },
+  "homepage": "https://github.com/jeanfbrito/inline-image-preview",
+  "repository": "https://github.com/jeanfbrito/inline-image-preview",
+  "license": "MIT",
+  "keywords": ["mod", "image", "preview", "terminal", "ghostty", "kitty", "gallery"],
+  "types": "./types/index.d.ts"
+}

@@ -1,0 +1,249 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
+import type { Gallery } from '../types'
+import { bmpToCells, IMAGE_NAME, imagePaths, isImageFile, pngSize } from './image'
+
+const MAX_IMAGES = 4 // shortcut: the first four files of one message, raise it if replies list more
+const MAX_COLUMNS = 100
+const MAX_ROWS = 30
+const MAX_BYTES = 64 * 1024 * 1024
+const MAX_PIXELS = 100_000_000 // a small file can unpack to gigabytes
+const PANE = 'gallery'
+
+const gallery = atom({ plugin: 'inline-image-preview', key: 'gallery' } as const, { paths: [], index: 0 } as Gallery, {
+  shape: 'gallery-1',
+})
+
+type Pixels = { path: string; file: string; width: number; height: number; generation: number }
+type Picture =
+  | Pixels
+  | { path: string; columns: number; rows: number; cells: string }
+  | { path: string; error: string }
+
+// Paths travel in the environment, so no name is ever read as PowerShell.
+const POWERSHELL = `$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+$in = [Drawing.Image]::FromFile($env:IMG_IN)
+$scale = [Math]::Min(1.0, [int]$env:IMG_MAX / [Math]::Max($in.Width, $in.Height))
+$w = [Math]::Max(1, [int]($in.Width * $scale)); $h = [Math]::Max(1, [int]($in.Height * $scale))
+$out = New-Object Drawing.Bitmap $w, $h, ([Drawing.Imaging.PixelFormat]::Format24bppRgb)
+$g = [Drawing.Graphics]::FromImage($out)
+$g.InterpolationMode = 'HighQualityBicubic'
+$g.PixelOffsetMode = 'HighQuality' # else the edges blend with black
+$g.DrawImage($in, 0, 0, $w, $h)
+$format = if ($env:IMG_OUT.EndsWith('.png')) { 'Png' } else { 'Bmp' }
+$out.Save($env:IMG_OUT, [Drawing.Imaging.ImageFormat]::$format)`
+
+/** Whether `Image` draws pixels here from a file name; its other terminals get cells. */
+async function hasPixels($: EngineInterface) {
+  if ((await $.env.get('CLAUDE_CODE_FORCE_TERMINAL_IMAGES')) === '1') return true
+  // Across ssh the terminal cannot open this machine's files; in tmux it needs bytes.
+  if ((await $.env.get('SSH_CONNECTION')) || (await $.env.get('TMUX'))) return false
+  return /ghostty|kitty/i.test(`${await $.env.get('TERM')} ${await $.env.get('TERM_PROGRAM')}`)
+}
+
+/** By full path, so a project folder cannot supply its own. */
+const powershell = async ($: EngineInterface) =>
+  `${(await $.env.get('SystemRoot')) || 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
+
+/** Converts with what the system ships: sips on macOS, System.Drawing on Windows. */
+async function convert($: EngineInterface, from: string, to: string, format: 'png' | 'bmp', max?: number) {
+  const isWindows = /^[A-Za-z]:/.test(from)
+  const { exitCode, stderr } = isWindows
+    ? await $.process.run([await powershell($), '-NoProfile', '-NonInteractive', '-Command', POWERSHELL], {
+        env: { IMG_IN: from, IMG_OUT: to, IMG_MAX: String(max ?? 1e6) },
+      })
+    : await $.process.run(['/usr/bin/sips', '-s', 'format', format, ...(max ? ['-Z', String(max)] : []), from, '--out', to])
+  if (exitCode !== 0) throw new Error(stderr.trim().split('\n')[0] || `exit code ${exitCode}`)
+}
+
+const readBytes = async ($: EngineInterface, path: string, length?: number) =>
+  Uint8Array.fromBase64((await $.fs.read(path, { as: 'bytes', length })).base64)
+
+/** The scale at which a picture fills a box. */
+const fit = (size: { width: number; height: number }, width: number, height: number) =>
+  Math.min(width / size.width, height / size.height)
+
+async function load($: EngineInterface, path: string, mtimeMs: number, columns: number, rows: number): Promise<Picture> {
+  const temp = (await $.env.get('TMPDIR')) || (await $.env.get('TEMP')) || '/tmp'
+  const target = `${temp.replace(/[\\/]$/, '')}/claude-inline-image-${crypto.randomUUID()}`
+  let file = path
+  if ((await $.fs.stat(path)).size > MAX_BYTES) throw new Error('larger than 64 MB')
+  let size = pngSize(await readBytes($, file, 24))
+  if (!size) {
+    file = `${target}.png` // left in the temp folder: the terminal reads it by name
+    await convert($, path, file, 'png')
+    size = pngSize(await readBytes($, file, 24))
+  }
+  if (!size) throw new Error('not an image')
+  if (size.width * size.height > MAX_PIXELS) throw new Error('more than 100 megapixels')
+  if (await hasPixels($)) return { path, file, ...size, generation: Math.floor(mtimeMs) }
+
+  // A half block is about square, so a cell is one pixel wide and two tall.
+  const longest = Math.max(size.width, size.height) * Math.min(1, fit(size, columns, rows * 2))
+  await convert($, file, `${target}.bmp`, 'bmp', Math.max(1, Math.round(longest)))
+  const picture = bmpToCells(await readBytes($, `${target}.bmp`))
+  await $.fs.remove(`${target}.bmp`)
+  if (file !== path) await $.fs.remove(file)
+  return { path, ...picture }
+}
+
+/** What is wrong with a file is drawn; a load its draw cancelled is thrown, to run again. */
+function failed(path: string, e: any): Picture {
+  const error = String(e?.message ?? e)
+  if (/aborted/.test(error)) throw e
+  return { path, error }
+}
+
+/** Keeps a load for later draws. A newer draw cancels an older one's work, so a lost load starts again. */
+async function once<T>(kept: Map<string, Promise<T>>, key: string, make: () => Promise<T>): Promise<T> {
+  const shared = kept.get(key)
+  if (shared) {
+    try {
+      return await shared
+    } catch {}
+  }
+  const own = make()
+  kept.set(key, own)
+  own.catch(() => kept.get(key) === own && kept.delete(key))
+  return own
+}
+
+const nameOf = (path: string) => path.split(/[\\/]/).pop()!
+
+/** Opens a file in the system's own viewer. */
+async function openOutside($: EngineInterface, path: string) {
+  const { exitCode, stderr } = /^[A-Za-z]:/.test(path)
+    ? await $.process.run(
+        [await powershell($), '-NoProfile', '-NonInteractive', '-Command', 'Invoke-Item -LiteralPath $env:IMG_IN'],
+        { env: { IMG_IN: path } },
+      )
+    : await $.process.run(['/usr/bin/open', path])
+  if (exitCode !== 0) await $.ui.toast(`Cannot open ${nameOf(path)}: ${stderr.trim().split('\n')[0]}`)
+}
+
+/** Shows one picture of a list in the gallery; past either end it wraps. */
+async function show($: EngineInterface, paths: string[], at: number) {
+  const index = (at + paths.length) % paths.length
+  await update($, gallery, () => ({ paths, index }))
+  const title = `${nameOf(paths[index]!)} (${index + 1} of ${paths.length})`
+  await $.ui.open({ id: PANE, title, placement: 'full', focus: true, closeOnEscape: true, rows: 200 })
+}
+
+async function cellPixels($: EngineInterface) {
+  const { value } = await $.state.get({ plugin: 'engine', key: 'cellPixels' })
+  return value ?? { width: 8, height: 16 }
+}
+
+async function pictures($: EngineInterface, text: string, columns: number) {
+  const files = new Map<string, number>()
+  const home = (await $.env.get('HOME')) || (await $.env.get('USERPROFILE')) || '~'
+  for (const path of imagePaths(text, home)) {
+    const stat = await $.fs.stat(path, { resolve: true }).catch(() => undefined)
+    if (stat?.kind === 'file' && stat.realPath && isImageFile(stat.realPath)) files.set(stat.realPath, stat.mtimeMs)
+  }
+  return Promise.all(
+    [...files].slice(0, MAX_IMAGES).map(([path, mtimeMs]) =>
+      load($, path, mtimeMs, columns, MAX_ROWS).catch(e => failed(path, e)),
+    ),
+  )
+}
+
+/** A picture's box of cells, within a room; `max` 1 keeps a small one at its own size. */
+function imageProps(p: Pixels, cell: { width: number; height: number }, columns: number, rows: number, max = Infinity) {
+  const scale = Math.min(max, fit(p, columns * cell.width, rows * cell.height))
+  return {
+    source: { file: p.file, format: 'png' as const, generation: p.generation },
+    columns: Math.max(1, Math.round((p.width * scale) / cell.width)),
+    rows: Math.max(1, Math.round((p.height * scale) / cell.height)),
+    alt: p.path,
+  }
+}
+
+export const register: Register = on => {
+  // A message draws again on each scroll; its pictures are loaded once per width.
+  const loaded = new Map<string, Promise<Picture[]>>()
+  const large = new Map<string, Promise<Picture>>()
+  const seen = new Map<string, Picture>() // what the gallery walks, in the order first drawn
+
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+    const message = await next(e)
+    if (e.surface !== 'terminal' || !IMAGE_NAME.test(e.props.text)) return message
+
+    const columns = Math.max(16, Math.min(MAX_COLUMNS, (e.viewport?.columns ?? 80) - 4))
+    const key = `${columns} ${e.props.text}`
+    const found = await once(loaded, key, () => pictures($, e.props.text, columns)).catch(() => [])
+    if (found.length === 0) return message
+
+    for (const p of found) if (!('error' in p)) seen.set(p.path, p)
+    const { Box, Text, Link, Image, Raster, Button } = $.ui.resolve(e)
+    const cell = await cellPixels($)
+    const open = (path: string) => () => show($, [...seen.keys()], [...seen.keys()].indexOf(path))
+    const draw = (p: Picture, i: number) => {
+      if ('error' in p) return <Text dimColor>Not drawn: {p.error}</Text>
+      // A Button holds no Raster, so cells get a button of words under them.
+      if ('cells' in p)
+        return (
+          <Box flexDirection="column">
+            <Raster key={`image-${i}`} columns={p.columns} rows={p.rows} cells={p.cells} />
+            <Button key={`open-${i}`} label="open bigger" onPress={open(p.path)} />
+          </Box>
+        )
+      return (
+        <Button key={`open-${i}`} label={`open ${nameOf(p.path)} bigger`} plain onPress={open(p.path)}>
+          <Image {...imageProps(p, cell, columns, MAX_ROWS, 1)} />
+        </Button>
+      )
+    }
+    return (
+      <Box flexDirection="column">
+        {message}
+        {found.map((p, i) => (
+          <Box flexDirection="column" marginTop={1} marginLeft={2}>
+            {draw(p, i)}
+            <Link href={encodeURI(`file://${p.path.replace(/\\/g, '/').replace(/^(?=[A-Za-z]:)/, '/')}`)} label={nameOf(p.path)} />
+          </Box>
+        ))}
+      </Box>
+    )
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    if (e.surface !== 'terminal') return next(e)
+    const { Box, Text, Image, Raster, Button } = $.ui.resolve(e)
+    const { paths, index } = await read($, gallery)
+    const path = paths[index]
+    if (!path) return <Text dimColor>No picture.</Text>
+
+    const columns = Math.min(255, Math.max(1, e.props.bodyColumns))
+    const rows = Math.min(255, Math.max(1, e.props.scroll.bodyRows - 2))
+    const stat = await $.fs.stat(path).catch(() => undefined)
+    const key = `${columns}x${rows} ${stat?.mtimeMs} ${path}`
+    // A file the terminal reads serves every size; cells are made for one.
+    const small = seen.get(path)
+    const p =
+      small && 'file' in small && small.generation === Math.floor(stat?.mtimeMs ?? 0)
+        ? small
+        : await once(large, key, () => load($, path, stat?.mtimeMs ?? 0, columns, rows).catch(e => failed(path, e))).catch(
+            (e): Picture => ({ path, error: String(e?.message ?? e) }),
+          )
+
+    return (
+      <Box flexDirection="column" alignItems="center">
+        {'error' in p ? (
+          <Text dimColor>Not drawn: {p.error}</Text>
+        ) : 'cells' in p ? (
+          <Raster key="picture" columns={p.columns} rows={p.rows} cells={p.cells} />
+        ) : (
+          <Image key="picture" {...imageProps(p, await cellPixels($), columns, rows)} />
+        )}
+        <Box marginTop={1} gap={2}>
+          {paths.length > 1 && <Button key="previous" plain hotkey="p" label="previous" onPress={() => show($, paths, index - 1)} />}
+          {paths.length > 1 && <Button key="next" plain hotkey="n" label="next" onPress={() => show($, paths, index + 1)} />}
+          <Button key="outside" plain hotkey="o" label="open in viewer" onPress={() => openOutside($, path)} />
+          <Button key="close" plain hotkey="q" label="close" role="dismiss" onPress={() => $.ui.close({ id: PANE })} />
+        </Box>
+      </Box>
+    )
+  })
+}
