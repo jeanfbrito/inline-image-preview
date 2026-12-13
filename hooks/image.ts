@@ -38,10 +38,28 @@ export function pngSize(head: Uint8Array): { width: number; height: number } | u
   return { width: view.getUint32(16), height: view.getUint32(20) }
 }
 
-const DEFAULT_COLOR = 0x01000000
+/** Each block character as the pixels it fills, four across and eight down, one bit each. */
+const BLOCKS: { text: string; on: boolean[] }[] = (() => {
+  const block = (text: string, fills: (x: number, y: number) => boolean) => ({
+    text,
+    on: Array.from({ length: 32 }, (_, i) => fills(i % 4, i >> 2)),
+  })
+  return [
+    block('▀', (_, y) => y < 4),
+    ...[...'▁▂▃▅▆▇'].map((char, i) => block(char, (_, y) => y >= [7, 6, 5, 3, 2, 1][i]!)),
+    ...[...'▎▌▊'].map((char, i) => block(char, x => x <= i)),
+    block('▘', (x, y) => x < 2 && y < 4),
+    block('▝', (x, y) => x > 1 && y < 4),
+    block('▖', (x, y) => x < 2 && y > 3),
+    block('▗', (x, y) => x > 1 && y > 3),
+    block('▚', (x, y) => x < 2 === y < 4),
+  ]
+})()
 
-/** A 24 or 32 bit BMP as Raster cells: one half block per two pixels, top and bottom. */
-export function bmpToCells(bmp: Uint8Array): { columns: number; rows: number; cells: string } {
+export type Run = { text: string; color: `#${string}`; backgroundColor: `#${string}` }
+
+/** A 24 or 32 bit BMP as lines of text, each character the block and two colours nearest to its 4 by 8 pixels. */
+export function bmpToLines(bmp: Uint8Array): Run[][] {
   const view = new DataView(bmp.buffer, bmp.byteOffset, bmp.byteLength)
   const start = view.getUint32(10, true)
   const width = view.getInt32(18, true)
@@ -50,18 +68,38 @@ export function bmpToCells(bmp: Uint8Array): { columns: number; rows: number; ce
   const bytes = view.getUint16(28, true) / 8
   if (bytes !== 3 && bytes !== 4) throw new Error(`a ${bytes * 8} bit BMP`)
   const stride = Math.ceil((width * bytes) / 4) * 4
-  const pixel = (x: number, y: number) => {
-    if (y >= height) return DEFAULT_COLOR
-    const at = start + (signed < 0 ? y : height - 1 - y) * stride + x * bytes
-    const alpha = bytes === 4 ? bmp[at + 3]! / 255 : 1 // over black
-    return (Math.round(bmp[at + 2]! * alpha) << 16) | (Math.round(bmp[at + 1]! * alpha) << 8) | Math.round(bmp[at]! * alpha)
+  const columns = Math.max(1, Math.round(width / 4))
+  const rows = Math.max(1, Math.round(height / 8))
+  const lines: Run[][] = Array.from({ length: rows }, () => [])
+  const pixels = new Float64Array(32 * 3)
+  for (let cell = 0; cell < columns * rows; cell++) {
+    const all = [0, 0, 0]
+    for (let i = 0; i < 32; i++) {
+      const x = Math.min(width - 1, (cell % columns) * 4 + (i % 4))
+      const y = Math.min(height - 1, Math.floor(cell / columns) * 8 + (i >> 2))
+      const at = start + (signed < 0 ? y : height - 1 - y) * stride + x * bytes
+      const alpha = bytes === 4 ? bmp[at + 3]! / 255 : 1 // over black
+      for (let c = 0; c < 3; c++) all[c]! += pixels[i * 3 + c] = bmp[at + 2 - c]! * alpha
+    }
+    // The best split leaves each side nearest its own mean, which is where the sums squared over the counts peak.
+    let best = -1
+    let run!: Run
+    for (const { text, on } of BLOCKS) {
+      const sum = [0, 0, 0]
+      let count = 0
+      for (let i = 0; i < 32; i++) if (on[i]) for (let c = (count++, 0); c < 3; c++) sum[c]! += pixels[i * 3 + c]!
+      let score = 0
+      for (let c = 0; c < 3; c++) score += sum[c]! ** 2 / count + (all[c]! - sum[c]!) ** 2 / (32 - count)
+      if (score <= best + 1e-6) continue
+      best = score
+      const hex = (total: number[], n: number) =>
+        `#${total.map(v => Math.round(v / n).toString(16).padStart(2, '0')).join('')}` as const
+      run = { text, color: hex(sum, count), backgroundColor: hex(all.map((v, c) => v - sum[c]!), 32 - count) }
+    }
+    const line = lines[Math.floor(cell / columns)]!
+    const last = line.at(-1)
+    if (last?.color === run.color && last.backgroundColor === run.backgroundColor) last.text += run.text
+    else line.push(run)
   }
-  const rows = Math.ceil(height / 2)
-  const words = new Uint32Array(width * rows * 3)
-  for (let i = 0; i < width * rows; i++) {
-    const x = i % width
-    const y = Math.floor(i / width) * 2
-    words.set([0x2580, pixel(x, y), pixel(x, y + 1)], i * 3) // ▀
-  }
-  return { columns: width, rows, cells: new Uint8Array(words.buffer).toBase64() }
+  return lines
 }

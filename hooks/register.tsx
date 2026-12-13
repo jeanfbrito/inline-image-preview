@@ -1,11 +1,13 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { Gallery } from '../types'
-import { bmpToCells, IMAGE_NAME, imagePaths, isImageFile, pngSize } from './image'
+import { bmpToLines, IMAGE_NAME, imagePaths, isImageFile, pngSize } from './image'
+import type { Run } from './image'
 
 const MAX_IMAGES = 4 // shortcut: the first four files of one message, raise it if replies list more
 const MAX_COLUMNS = 100
 const MAX_ROWS = 30
+const MAX_CHARACTERS = 9000 // of blocks in one drawing: each takes two nodes, and a tree holds 20000
 const MAX_BYTES = 64 * 1024 * 1024
 const MAX_PIXELS = 100_000_000 // a small file can unpack to gigabytes
 const PANE = 'gallery'
@@ -17,7 +19,7 @@ const gallery = atom({ plugin: 'inline-image-preview', key: 'gallery' } as const
 type Pixels = { path: string; file: string; width: number; height: number; generation: number }
 type Picture =
   | Pixels
-  | { path: string; columns: number; rows: number; cells: string }
+  | { path: string; lines: Run[][] }
   | { path: string; error: string }
 
 // Paths travel in the environment, so no name is ever read as PowerShell.
@@ -34,7 +36,7 @@ $g.DrawImage($in, 0, 0, $w, $h)
 $format = if ($env:IMG_OUT.EndsWith('.png')) { 'Png' } else { 'Bmp' }
 $out.Save($env:IMG_OUT, [Drawing.Imaging.ImageFormat]::$format)`
 
-/** Whether `Image` draws pixels here from a file name; its other terminals get cells. */
+/** Whether `Image` draws pixels here from a file name; its other terminals get blocks. */
 async function hasPixels($: EngineInterface) {
   if ((await $.env.get('CLAUDE_CODE_FORCE_TERMINAL_IMAGES')) === '1') return true
   // Across ssh the terminal cannot open this machine's files; in tmux it needs bytes.
@@ -64,7 +66,7 @@ const readBytes = async ($: EngineInterface, path: string, length?: number) =>
 const fit = (size: { width: number; height: number }, width: number, height: number) =>
   Math.min(width / size.width, height / size.height)
 
-async function load($: EngineInterface, path: string, mtimeMs: number, columns: number, rows: number): Promise<Picture> {
+async function load($: EngineInterface, path: string, mtimeMs: number, columns: number, rows: number, characters = MAX_CHARACTERS): Promise<Picture> {
   const temp = (await $.env.get('TMPDIR')) || (await $.env.get('TEMP')) || '/tmp'
   const target = `${temp.replace(/[\\/]$/, '')}/claude-inline-image-${crypto.randomUUID()}`
   let file = path
@@ -79,13 +81,14 @@ async function load($: EngineInterface, path: string, mtimeMs: number, columns: 
   if (size.width * size.height > MAX_PIXELS) throw new Error('more than 100 megapixels')
   if (await hasPixels($)) return { path, file, ...size, generation: Math.floor(mtimeMs) }
 
-  // A half block is about square, so a cell is one pixel wide and two tall.
-  const longest = Math.max(size.width, size.height) * Math.min(1, fit(size, columns, rows * 2))
+  // A character is about twice as tall as wide, and is drawn from 4 by 8 pixels.
+  const scale = Math.min(1, fit(size, columns * 4, rows * 8), Math.sqrt((characters * 32) / (size.width * size.height)))
+  const longest = Math.max(size.width, size.height) * scale
   await convert($, file, `${target}.bmp`, 'bmp', Math.max(1, Math.round(longest)))
-  const picture = bmpToCells(await readBytes($, `${target}.bmp`))
+  const lines = bmpToLines(await readBytes($, `${target}.bmp`))
   await $.fs.remove(`${target}.bmp`)
   if (file !== path) await $.fs.remove(file)
-  return { path, ...picture }
+  return { path, lines }
 }
 
 /** What is wrong with a file is drawn; a load its draw cancelled is thrown, to run again. */
@@ -142,12 +145,17 @@ async function pictures($: EngineInterface, text: string, columns: number) {
     const stat = await $.fs.stat(path, { resolve: true }).catch(() => undefined)
     if (stat?.kind === 'file' && stat.realPath && isImageFile(stat.realPath)) files.set(stat.realPath, stat.mtimeMs)
   }
+  const shown = [...files].slice(0, MAX_IMAGES)
   return Promise.all(
-    [...files].slice(0, MAX_IMAGES).map(([path, mtimeMs]) =>
-      load($, path, mtimeMs, columns, MAX_ROWS).catch(e => failed(path, e)),
+    shown.map(([path, mtimeMs]) =>
+      load($, path, mtimeMs, columns, MAX_ROWS, MAX_CHARACTERS / shown.length).catch(e => failed(path, e)),
     ),
   )
 }
+
+/** Coloured text and not a Raster, whose 1024 colour pairs are too few for a photo. */
+const blocks = (Text: any, lines: Run[][]) =>
+  lines.map(line => <Text>{line.map(({ text, ...colors }) => <Text {...colors}>{text}</Text>)}</Text>)
 
 /** A picture's box of cells, within a room; `max` 1 keeps a small one at its own size. */
 function imageProps(p: Pixels, cell: { width: number; height: number }, columns: number, rows: number, max = Infinity) {
@@ -176,17 +184,19 @@ export const register: Register = on => {
     if (found.length === 0) return message
 
     for (const p of found) if (!('error' in p)) seen.set(p.path, p)
-    const { Box, Text, Link, Image, Raster, Button } = $.ui.resolve(e)
+    const { Box, Text, Link, Image, Button } = $.ui.resolve(e)
     const cell = await cellPixels($)
     const open = (path: string) => () => show($, [...seen.keys()], [...seen.keys()].indexOf(path))
     const draw = (p: Picture, i: number) => {
       if ('error' in p) return <Text dimColor>Not drawn: {p.error}</Text>
-      // A Button holds no Raster, so cells get a button of words under them.
-      if ('cells' in p)
+      if ('lines' in p)
         return (
           <Box flexDirection="column">
-            <Raster key={`image-${i}`} columns={p.columns} rows={p.rows} cells={p.cells} />
-            <Button key={`open-${i}`} label="open bigger" onPress={open(p.path)} />
+            {blocks(Text, p.lines)}
+            <Box gap={1}>
+              <Button key={`open-${i}`} label="open bigger" onPress={open(p.path)} />
+              <Button key={`view-${i}`} label="open in viewer" onPress={() => openOutside($, p.path)} />
+            </Box>
           </Box>
         )
       return (
@@ -210,7 +220,7 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     if (e.surface !== 'terminal') return next(e)
-    const { Box, Text, Image, Raster, Button } = $.ui.resolve(e)
+    const { Box, Text, Image, Button } = $.ui.resolve(e)
     const { paths, index } = await read($, gallery)
     const path = paths[index]
     if (!path) return <Text dimColor>No picture.</Text>
@@ -219,7 +229,7 @@ export const register: Register = on => {
     const rows = Math.min(255, Math.max(1, e.props.scroll.bodyRows - 2))
     const stat = await $.fs.stat(path).catch(() => undefined)
     const key = `${columns}x${rows} ${stat?.mtimeMs} ${path}`
-    // A file the terminal reads serves every size; cells are made for one.
+    // A file the terminal reads serves every size; blocks are made for one.
     const small = seen.get(path)
     const p =
       small && 'file' in small && small.generation === Math.floor(stat?.mtimeMs ?? 0)
@@ -232,8 +242,8 @@ export const register: Register = on => {
       <Box flexDirection="column" alignItems="center">
         {'error' in p ? (
           <Text dimColor>Not drawn: {p.error}</Text>
-        ) : 'cells' in p ? (
-          <Raster key="picture" columns={p.columns} rows={p.rows} cells={p.cells} />
+        ) : 'lines' in p ? (
+          <Box flexDirection="column">{blocks(Text, p.lines)}</Box>
         ) : (
           <Image key="picture" {...imageProps(p, await cellPixels($), columns, rows)} />
         )}

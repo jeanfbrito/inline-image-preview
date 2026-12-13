@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { bmpToCells, imagePaths, pngSize, isImageFile } from './image'
+import { bmpToLines, imagePaths, pngSize, isImageFile } from './image'
 
 const PATH = '/shots/My Project/a.png'
 const PNG = new Uint8Array(24)
@@ -8,15 +8,19 @@ new DataView(PNG.buffer).setUint32(16, 1920)
 new DataView(PNG.buffer).setUint32(20, 1080)
 
 // 2 x 3, 24 bit, bottom up: red and green over blue and white over black and black.
-const BMP = new Uint8Array(54 + 24)
+// 8 by 16 pixels, so 2 by 2 characters: a checker, plain green; a thin left bar, a thin floor. Blue, green, red bytes, last row first.
+const BMP = new Uint8Array(54 + 8 * 3 * 16)
 const bmp = new DataView(BMP.buffer)
 bmp.setUint32(10, 54, true)
-bmp.setInt32(18, 2, true)
-bmp.setInt32(22, 3, true)
+bmp.setInt32(18, 8, true)
+bmp.setInt32(22, 16, true)
 bmp.setUint16(28, 24, true)
-BMP.set([0, 0, 0, 0, 0, 0], 54)
-BMP.set([255, 0, 0, 255, 255, 255], 62)
-BMP.set([0, 0, 255, 0, 255, 0], 70)
+for (let y = 0; y < 16; y++)
+  for (let x = 0; x < 8; x++) {
+    const [blue, green, red] = [[255, 0, 0], [0, 255, 0], [0, 0, 255]]
+    const color = y < 8 ? (x > 3 ? green : x < 2 === y < 4 ? red : blue) : (x < 4 ? x < 1 : y > 13) ? red : blue
+    BMP.set(color!, 54 + (15 - y) * 24 + x * 3)
+  }
 
 const message = (text: string) =>
   ({
@@ -43,12 +47,15 @@ test('a PNG header gives its size, another file none', async () => {
   expect(pngSize(BMP)).toBeUndefined()
 })
 
-test('a BMP becomes half blocks, top row first, an odd last row open', async () => {
-  const { columns, rows, cells } = bmpToCells(BMP)
-  const words = [...new Uint32Array(Uint8Array.fromBase64(cells).buffer)]
-  expect([columns, rows]).toEqual([2, 2])
-  expect(words.slice(0, 6)).toEqual([0x2580, 0xff0000, 0x0000ff, 0x2580, 0x00ff00, 0xffffff])
-  expect(words.slice(6)).toEqual([0x2580, 0, 0x01000000, 0x2580, 0, 0x01000000])
+test('a BMP becomes the blocks and colours nearest to it, equal neighbours joined', async () => {
+  const [red, green, blue] = ['#ff0000', '#00ff00', '#0000ff']
+  expect(bmpToLines(BMP)).toEqual([
+    [
+      { text: '▚', color: red, backgroundColor: blue },
+      { text: '▀', color: green, backgroundColor: green },
+    ],
+    [{ text: '▎▂', color: red, backgroundColor: blue }],
+  ])
 })
 
 // On Windows the engine hands a hook `C:\\shots\\...` for this path.
@@ -77,12 +84,14 @@ test('Ghostty gets the file as an Image', async ($, on) => {
   await ui.unmount()
 })
 
-test('a terminal with no pixels gets cells', async ($, on) => {
+test('a terminal with no pixels gets blocks of coloured text', async ($, on) => {
   const runs: string[][] = []
   stand(on, { TERM: 'xterm-256color', WT_SESSION: 'x' }, runs)
   const ui = await $.ui.mount(message(`Here: \`${PATH}\``))
-  expect((await ui.find({ type: 'Raster' }))?.props).toMatchObject({ columns: 2, rows: 2 })
+  expect((await ui.find({ type: 'Text', text: /^▚$/ }))?.props).toMatchObject({ color: '#ff0000', backgroundColor: '#0000ff' })
   expect(runs.length).toBe(1)
+  await ui.press({ key: 'view-0' })
+  expect(runs[1]).toEqual(['/usr/bin/open', PATH])
   await ui.unmount()
 })
 
@@ -133,7 +142,7 @@ test('a load that its draw cancelled runs again', async ($, on) => {
   const first = await $.ui.mount(message(`Here: \`${PATH}\``)).catch(() => undefined)
   await first?.unmount()
   const ui = await $.ui.mount(message(`Here: \`${PATH}\``))
-  expect(await ui.find({ type: 'Raster' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^▚$/ })).toBeDefined()
   expect(runs.length).toBe(2)
   await ui.unmount()
 })

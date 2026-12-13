@@ -39,7 +39,7 @@ The mod reads PNG, JPEG, GIF, WebP and BMP files. A GIF shows as a still picture
 
 ![The gallery fills the terminal window with one picture. Below it are the controls: previous, next, open in viewer and close.](docs/gallery.png)
 
-Click a picture to open the gallery. In Windows Terminal, click `[ open bigger ]` below the picture.
+Click a picture to open the gallery. In Windows Terminal, use the two buttons below the picture. `[ open bigger ]` opens the gallery. `[ open in viewer ]` opens the file in the image viewer of your system.
 
 | Key | Action |
 | --- | --- |
@@ -62,9 +62,9 @@ Claude Code 2.1.346 is the version used for the tests. Mods are a new feature, a
 
 Linux is not supported yet. The mod converts files with tools that only macOS and Windows include.
 
-Windows Terminal shows real pictures only through Sixel, and the mod API has no Sixel output. The blocks are enough to recognize a picture. Use `o` to see its details.
+Windows Terminal shows real pictures only through Sixel, and the mod API has no Sixel output. For each character, the mod selects the block shape and the two colors that fit the picture best. You can recognize the scene, but you cannot read small text. Click `[ open in viewer ]` to see the real picture.
 
-![A picture drawn with colored blocks, as Windows Terminal shows it, with the open bigger button below it.](docs/windows-terminal.png)
+![A picture drawn with colored blocks, as Windows Terminal shows it, with the open bigger and open in viewer buttons below it.](docs/windows-terminal.png)
 
 ## What it can reach
 
@@ -74,7 +74,7 @@ A mod runs with your user permissions, so read this before you install one. The 
 | --- | --- |
 | Reads image files that a reply names | To draw them. This occurs without a permission prompt. The mod does not send the picture to Claude. |
 | Runs `/usr/bin/sips` or Windows PowerShell | To convert and resize pictures |
-| Runs `/usr/bin/open` or PowerShell `Invoke-Item` | Only when you press `o` |
+| Runs `/usr/bin/open` or PowerShell `Invoke-Item` | Only when you click `[ open in viewer ]` or press `o` |
 | Writes to the temporary folder | Converted copies of pictures |
 | Network | The mod makes no network requests |
 
