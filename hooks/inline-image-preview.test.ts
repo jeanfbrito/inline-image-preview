@@ -216,6 +216,45 @@ test('a link keeps # and ? of a name', async ($, on) => {
   await ui.unmount()
 })
 
+test('a file over 64 MB and a picture over 100 megapixels are refused', async ($, on) => {
+  const { files } = stand(on, { TERM: 'xterm-ghostty' })
+  files['/shots/heavy.png'] = { size: 64 * 1024 * 1024 + 1, mtimeMs: 7, head: PNG }
+  files['/shots/wide.png'] = { size: 9, mtimeMs: 7, head: png(20000, 20000) }
+  for (const [path, reason] of [['/shots/heavy.png', /64 MB/], ['/shots/wide.png', /100 megapixels/]] as const) {
+    const ui = await $.ui.mount(message(`Here: \`${path}\``))
+    expect(await ui.find({ type: 'Text', text: reason })).toBeDefined()
+    expect(await ui.find({ type: 'Image' })).toBeUndefined()
+    await ui.unmount()
+  }
+})
+
+test('next and previous walk the pictures and wrap', async ($, on) => {
+  const { files } = stand(on, { TERM: 'xterm-ghostty' })
+  files['/shots/b.png'] = files[PATH]!
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  const small = await $.ui.mount(message(`Here: \`${PATH}\` and \`/shots/b.png\``))
+  await small.press({ key: 'open-0' })
+  const shown = async () => {
+    const large = await $.ui.mount(pane)
+    const image = await large.find({ type: 'Image' })
+    await large.unmount()
+    return (image?.props as any)?.source.file
+  }
+  const press = async (key: string) => {
+    const large = await $.ui.mount(pane)
+    await large.press({ key })
+    await large.unmount()
+  }
+  expect(await shown()).toBe(PATH)
+  await press('next')
+  expect(await shown()).toBe('/shots/b.png')
+  await press('next')
+  expect(await shown()).toBe(PATH)
+  await press('previous')
+  expect(await shown()).toBe('/shots/b.png')
+  await small.unmount()
+})
+
 test('a photo goes through BMP, which applies its rotation, and a refused one leaves no file', async ($, on) => {
   const runs: string[][] = []
   const machine = stand(on, { TERM: 'xterm-ghostty' }, runs)
