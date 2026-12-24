@@ -216,7 +216,7 @@ export const register: Register = on => {
         {found.map((p, i) => (
           <Box flexDirection="column" marginTop={1} marginLeft={2}>
             {draw(p, i)}
-            <Link href={encodeURI(`file://${p.path.replace(/\\/g, '/').replace(/^(?=[A-Za-z]:)/, '/')}`)} label={nameOf(p.path)} />
+            <Link href={encodeURI(`file://${p.path.replace(/\\/g, '/').replace(/^(?=[A-Za-z]:)/, '/')}`).replace(/[?#]/g, encodeURIComponent)} label={nameOf(p.path)} />
           </Box>
         ))}
       </Box>

@@ -207,3 +207,11 @@ test('a file that appears or changes after the first draw is drawn as it is now'
   files[PATH] = { ...shot, mtimeMs: 8 }
   expect(await generation()).toBe(8)
 })
+
+test('a link keeps # and ? of a name', async ($, on) => {
+  const { files } = stand(on, { TERM: 'xterm-ghostty' })
+  files['/shots/a #1?.png'] = files[PATH]!
+  const ui = await $.ui.mount(message('Here: `/shots/a #1?.png`'))
+  expect((await ui.find({ type: 'Link' }))?.props).toMatchObject({ href: 'file:///shots/a%20%231%3F.png' })
+  await ui.unmount()
+})
