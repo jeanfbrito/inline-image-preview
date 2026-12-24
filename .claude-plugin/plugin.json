@@ -7,5 +7,6 @@
   "repository": "https://github.com/jeanfbrito/inline-image-preview",
   "license": "MIT",
   "keywords": ["mod", "image", "preview", "terminal", "ghostty", "kitty", "gallery"],
+  "network": { "hosts": [] },
   "types": "./types/index.d.ts"
 }
