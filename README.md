@@ -23,14 +23,24 @@ From a shell:
 claude plugin install inline-image-preview --marketplace jeanfbrito/inline-image-preview
 ```
 
-To get a new version later:
+The mod has no settings.
+
+### Update
 
 ```sh
 claude plugin marketplace update inline-image-preview
 claude plugin update inline-image-preview@inline-image-preview
 ```
 
-Then start a new session. The mod has no settings.
+Then start a new session. To see the version that you have, run `claude plugin list`. The changes of each version are in the [releases](https://github.com/jeanfbrito/inline-image-preview/releases).
+
+### Uninstall
+
+Type `/plugin uninstall` and select the mod, or run this command in a shell:
+
+```sh
+claude plugin uninstall inline-image-preview@inline-image-preview
+```
 
 ## Use
 
@@ -104,12 +114,6 @@ Some risk stays. macOS, Windows or your terminal decodes each picture automatica
 | Colored blocks in Ghostty or kitty | The session runs in tmux or through SSH |
 | A PNG on its side | The file has an EXIF rotation, which the mod applies to other formats but not yet to PNG |
 | An empty box in an old chat | The system removed the converted copy from the temporary folder. Start the session again. |
-
-To remove the mod, type `/plugin uninstall` and select it, or run this command in a shell:
-
-```sh
-claude plugin uninstall inline-image-preview@inline-image-preview
-```
 
 ## Develop
 
