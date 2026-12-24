@@ -215,3 +215,16 @@ test('a link keeps # and ? of a name', async ($, on) => {
   expect((await ui.find({ type: 'Link' }))?.props).toMatchObject({ href: 'file:///shots/a%20%231%3F.png' })
   await ui.unmount()
 })
+
+test('a photo goes through BMP, which applies its rotation, and a refused one leaves no file', async ($, on) => {
+  const runs: string[][] = []
+  const machine = stand(on, { TERM: 'xterm-ghostty' }, runs)
+  machine.files['/shots/p.jpg'] = { size: 9, mtimeMs: 7, head: JPEG }
+  machine.png = png(20000, 20000)
+  const ui = await $.ui.mount(message('Here: `/shots/p.jpg`'))
+  expect(await ui.find({ type: 'Text', text: /100 megapixels/ })).toBeDefined()
+  expect(runs.map(argv => argv[3])).toEqual(['bmp', 'png'])
+  const made = runs.map(argv => local(argv.at(-1)!))
+  expect(made.every(file => machine.removed.includes(file))).toBe(true)
+  await ui.unmount()
+})

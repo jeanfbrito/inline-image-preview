@@ -26,6 +26,8 @@ type Picture =
 const POWERSHELL = `$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $in = [Drawing.Image]::FromFile($env:IMG_IN)
+$turn = $in.PropertyItems | Where-Object { $_.Id -eq 0x0112 } # EXIF rotation, 1 to 8, as a RotateFlipType
+if ($turn) { $in.RotateFlip([int]@(0, 0, 4, 2, 6, 5, 1, 7, 3)[$turn.Value[0]]) }
 $scale = [Math]::Min(1.0, [int]$env:IMG_MAX / [Math]::Max($in.Width, $in.Height))
 $w = [Math]::Max(1, [int]($in.Width * $scale)); $h = [Math]::Max(1, [int]($in.Height * $scale))
 $out = New-Object Drawing.Bitmap $w, $h, ([Drawing.Imaging.PixelFormat]::Format24bppRgb)
@@ -69,26 +71,41 @@ const fit = (size: { width: number; height: number }, width: number, height: num
 async function load($: EngineInterface, path: string, mtimeMs: number, columns: number, rows: number, characters = MAX_CHARACTERS): Promise<Picture> {
   const temp = (await $.env.get('TMPDIR')) || (await $.env.get('TEMP')) || '/tmp'
   const target = `${temp.replace(/[\\/]$/, '')}/claude-inline-image-${crypto.randomUUID()}`
-  let file = path
-  if ((await $.fs.stat(path)).size > MAX_BYTES) throw new Error('larger than 64 MB')
-  let size = pngSize(await readBytes($, file, 24))
-  if (!size) {
-    file = `${target}.png` // left in the temp folder: the terminal reads it by name
-    await convert($, path, file, 'png')
-    size = pngSize(await readBytes($, file, 24))
+  const made: string[] = []
+  const converted = async (from: string, format: 'png' | 'bmp', max?: number) => {
+    const to = `${target}-${made.length}.${format}`
+    made.push(to)
+    await convert($, from, to, format, max)
+    return to
   }
-  if (!size) throw new Error('not an image')
-  if (size.width * size.height > MAX_PIXELS) throw new Error('more than 100 megapixels')
-  if (await hasPixels($)) return { path, file, ...size, generation: Math.floor(mtimeMs) }
+  const clean = () => Promise.all(made.map(file => $.fs.remove(file).catch(() => undefined)))
+  try {
+    let file = path
+    if ((await $.fs.stat(path)).size > MAX_BYTES) throw new Error('larger than 64 MB')
+    const head = await readBytes($, file, 24)
+    let size = pngSize(head)
+    if (!size) {
+      // sips applies a photo's rotation only on the way to BMP; on Windows the script does it.
+      const isPhoto = head[0] === 0xff && head[1] === 0xd8 && !/^[A-Za-z]:/.test(path)
+      const upright = isPhoto ? await converted(path, 'bmp') : path
+      file = await converted(upright, 'png') // left in the temp folder: the terminal reads it by name
+      if (isPhoto) await $.fs.remove(upright)
+      size = pngSize(await readBytes($, file, 24))
+    }
+    if (!size) throw new Error('not an image')
+    if (size.width * size.height > MAX_PIXELS) throw new Error('more than 100 megapixels')
+    if (await hasPixels($)) return { path, file, ...size, generation: Math.floor(mtimeMs) }
 
-  // A character is about twice as tall as wide, and is drawn from 4 by 8 pixels.
-  const scale = Math.min(1, fit(size, columns * 4, rows * 8), Math.sqrt((characters * 32) / (size.width * size.height)))
-  const longest = Math.max(size.width, size.height) * scale
-  await convert($, file, `${target}.bmp`, 'bmp', Math.max(1, Math.round(longest)))
-  const lines = bmpToLines(await readBytes($, `${target}.bmp`))
-  await $.fs.remove(`${target}.bmp`)
-  if (file !== path) await $.fs.remove(file)
-  return { path, lines }
+    // A character is about twice as tall as wide, and is drawn from 4 by 8 pixels.
+    const scale = Math.min(1, fit(size, columns * 4, rows * 8), Math.sqrt((characters * 32) / (size.width * size.height)))
+    const longest = Math.max(size.width, size.height) * scale
+    const lines = bmpToLines(await readBytes($, await converted(file, 'bmp', Math.max(1, Math.round(longest)))))
+    await clean()
+    return { path, lines }
+  } catch (e) {
+    await clean()
+    throw e
+  }
 }
 
 /** What is wrong with a file is drawn; a load its draw cancelled is thrown, to run again. */
