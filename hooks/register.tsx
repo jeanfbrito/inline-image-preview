@@ -52,13 +52,13 @@ const powershell = async ($: EngineInterface) =>
   `${(await $.env.get('SystemRoot')) || 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
 
 /** Converts with what the system ships: sips on macOS, System.Drawing on Windows. */
-async function convert($: EngineInterface, from: string, to: string, format: 'png' | 'bmp', max?: number) {
+async function convert($: EngineInterface, from: string, to: string, format: 'png' | 'bmp', size?: Size) {
   const isWindows = /^[A-Za-z]:/.test(from)
   const { exitCode, stderr } = isWindows
     ? await $.process.run([await powershell($), '-NoProfile', '-NonInteractive', '-Command', POWERSHELL], {
-        env: { IMG_IN: from, IMG_OUT: to, IMG_MAX: String(max ?? 1e6) },
+        env: { IMG_IN: from, IMG_OUT: to, IMG_MAX: String(size ? Math.max(size.width, size.height) : 1e6) },
       })
-    : await $.process.run(['/usr/bin/sips', '-s', 'format', format, ...(max ? ['-Z', String(max)] : []), from, '--out', to])
+    : await $.process.run(['/usr/bin/sips', '-s', 'format', format, ...(size ? ['-z', String(size.height), String(size.width)] : []), from, '--out', to])
   if (exitCode !== 0) throw new Error(stderr.trim().split('\n')[0] || `exit code ${exitCode}`)
 }
 
@@ -73,10 +73,10 @@ async function load($: EngineInterface, path: string, mtimeMs: number, columns: 
   const temp = (await $.env.get('TMPDIR')) || (await $.env.get('TEMP')) || '/tmp'
   const target = `${temp.replace(/[\\/]$/, '')}/claude-inline-image-${crypto.randomUUID()}`
   const made: string[] = []
-  const converted = async (from: string, format: 'png' | 'bmp', max?: number) => {
+  const converted = async (from: string, format: 'png' | 'bmp', size?: Size) => {
     const to = `${target}-${made.length}.${format}`
     made.push(to)
-    await convert($, from, to, format, max)
+    await convert($, from, to, format, size)
     return to
   }
   const clean = () => Promise.all(made.map(file => $.fs.remove(file).catch(() => undefined)))
@@ -99,8 +99,9 @@ async function load($: EngineInterface, path: string, mtimeMs: number, columns: 
 
     // A character is about twice as tall as wide, and is drawn from 4 by 8 pixels.
     const scale = Math.min(1, fit(size, columns * 4, rows * 8), Math.sqrt((characters * 32) / (size.width * size.height)))
-    const longest = Math.max(size.width, size.height) * scale
-    const lines = bmpToLines(await readBytes($, await converted(file, 'bmp', Math.max(1, Math.round(longest)))))
+    const side = (length: number) => Math.max(1, Math.round(length * scale)) // sips refuses a side of 0
+    const small = { width: side(size.width), height: side(size.height) }
+    const lines = bmpToLines(await readBytes($, await converted(file, 'bmp', small)))
     await clean()
     return { path, lines }
   } catch (e) {

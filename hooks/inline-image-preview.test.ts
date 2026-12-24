@@ -293,3 +293,13 @@ test('a reply shows its first four pictures', async ($, on) => {
   expect(await ui.find({ type: 'Link', text: /5\.png/ })).toBeUndefined()
   await ui.unmount()
 })
+
+test('a very thin picture keeps a side of one pixel', async ($, on) => {
+  const runs: string[][] = []
+  const { files } = stand(on, { TERM: 'xterm-256color' }, runs)
+  files[PATH]!.head = png(1000, 1)
+  const ui = await $.ui.mount(message(`Here: \`${PATH}\``))
+  const at = runs[0]!.indexOf('-z')
+  expect(at > 0 && runs[0]![at + 1]).toBe('1')
+  await ui.unmount()
+})
