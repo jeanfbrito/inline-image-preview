@@ -70,6 +70,17 @@ test('a BMP becomes the blocks and colours nearest to it, equal neighbours joine
   ])
 })
 
+test('a BMP with rows top down and alpha is drawn upright, over black', async () => {
+  const bytes = new Uint8Array(54 + 4 * 4 * 16)
+  const view = new DataView(bytes.buffer)
+  view.setUint32(10, 54, true)
+  view.setInt32(18, 4, true)
+  view.setInt32(22, -16, true)
+  view.setUint16(28, 32, true)
+  for (let i = 0; i < 64; i++) bytes.set(i < 32 ? [0, 0, 255, 255] : [255, 0, 0, 51], 54 + i * 4)
+  expect(bmpToLines(bytes).map(line => line[0]!.color)).toEqual(['#ff0000', '#000033'])
+})
+
 // On Windows the engine hands a hook `C:\\shots\\...` for a path; elsewhere it puts the folder before such a path.
 const local = (path: string) => path.replace(/^.*?[A-Z]:(?=[\\/])/, '').replace(/\\/g, '/')
 
@@ -294,6 +305,15 @@ test('a reply shows its first four pictures', async ($, on) => {
   await ui.unmount()
 })
 
+for (const name of ['TMUX', 'SSH_CONNECTION'])
+  test(`Ghostty with ${name} set gets blocks`, async ($, on) => {
+    stand(on, { TERM: 'xterm-ghostty', [name]: 'x' })
+    const ui = await $.ui.mount(message(`Here: \`${PATH}\``))
+    expect(await ui.find({ type: 'Text', text: /^▚$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Image' })).toBeUndefined()
+    await ui.unmount()
+  })
+
 test('a very thin picture keeps a side of one pixel', async ($, on) => {
   const runs: string[][] = []
   const { files } = stand(on, { TERM: 'xterm-256color' }, runs)
@@ -301,5 +321,21 @@ test('a very thin picture keeps a side of one pixel', async ($, on) => {
   const ui = await $.ui.mount(message(`Here: \`${PATH}\``))
   const at = runs[0]!.indexOf('-z')
   expect(at > 0 && runs[0]![at + 1]).toBe('1')
+  await ui.unmount()
+})
+
+test('Windows converts with its own PowerShell, and paths travel in the environment', async ($, on) => {
+  const runs: string[][] = []
+  const machine = stand(on, { SystemRoot: 'C:\\Windows', TEMP: 'C:\\Temp' }, runs)
+  machine.files['/shots/p.jpg'] = { size: 9, mtimeMs: 7, head: JPEG, realPath: 'C:\\shots\\p.jpg' }
+  const ui = await $.ui.mount(message('Here: `C:\\shots\\p.jpg`'))
+  expect(await ui.find({ type: 'Text', text: /^▚$/ })).toBeDefined()
+  expect(runs.every(argv => argv[0] === 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')).toBe(true)
+  expect(runs.flat().some(arg => arg.includes('p.jpg'))).toBe(false)
+  const [first, second] = machine.envs
+  expect(first.IMG_IN).toBe('C:\\shots\\p.jpg')
+  expect(/^C:\\Temp\/claude-inline-image-.*\.png$/.test(first.IMG_OUT)).toBe(true)
+  expect(second.IMG_IN).toBe(first.IMG_OUT)
+  expect(/\.bmp$/.test(second.IMG_OUT)).toBe(true)
   await ui.unmount()
 })
