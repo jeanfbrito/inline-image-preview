@@ -70,20 +70,20 @@ test('a BMP becomes the blocks and colours nearest to it, equal neighbours joine
   ])
 })
 
-// On Windows the engine hands a hook `C:\\shots\\...` for a path.
-const local = (path: string) => path.replace(/^[A-Z]:/, '').replace(/\\/g, '/')
+// On Windows the engine hands a hook `C:\\shots\\...` for a path; elsewhere it puts the folder before such a path.
+const local = (path: string) => path.replace(/^.*?[A-Z]:(?=[\\/])/, '').replace(/\\/g, '/')
 
 /** A machine with one picture; a test may change its files, and what a conversion to PNG gives. */
 const stand = (on: any, env: Record<string, string>, runs: string[][] = [], cancelled = 0) => {
-  const files: Record<string, { size: number; mtimeMs: number; head: Uint8Array }> = {
+  const files: Record<string, { size: number; mtimeMs: number; head: Uint8Array; realPath?: string }> = {
     [PATH]: { size: 9, mtimeMs: 7, head: PNG },
   }
-  const machine = { files, png: PNG, removed: [] as string[] }
+  const machine = { files, png: PNG, removed: [] as string[], envs: [] as any[] }
   on('env.get', (_: unknown, e: any) => ({ value: env[e.name] }))
   on('fs.stat', (_: unknown, e: any) => {
     const file = files[local(e.path)]
     if (!file) return { deny: 'ENOENT' }
-    return { value: { kind: 'file', size: file.size, mtimeMs: file.mtimeMs, isLink: false, realPath: local(e.path) } }
+    return { value: { kind: 'file', size: file.size, mtimeMs: file.mtimeMs, isLink: false, realPath: file.realPath ?? local(e.path) } }
   })
   on('fs.read', (_: unknown, e: any) => ({
     value: { base64: (files[local(e.path)]?.head ?? (e.path.endsWith('.png') ? machine.png : BMP)).toBase64() },
@@ -94,6 +94,7 @@ const stand = (on: any, env: Record<string, string>, runs: string[][] = [], canc
   })
   on('process.run', (_: unknown, e: any) => {
     runs.push(e.argv)
+    machine.envs.push(e.init?.env)
     if (runs.length <= cancelled) return { deny: 'aborted' }
     return { value: { exitCode: 0, stdout: '', stderr: '' } }
   })
@@ -265,5 +266,30 @@ test('a photo goes through BMP, which applies its rotation, and a refused one le
   expect(runs.map(argv => argv[3])).toEqual(['bmp', 'png'])
   const made = runs.map(argv => local(argv.at(-1)!))
   expect(made.every(file => machine.removed.includes(file))).toBe(true)
+  await ui.unmount()
+})
+
+test('a photo is converted once, for each width and each list of files', async ($, on) => {
+  const runs: string[][] = []
+  const { files } = stand(on, { TERM: 'xterm-ghostty' }, runs)
+  for (const name of ['p', 'q']) files[`/shots/${name}.jpg`] = { size: 9, mtimeMs: 7, head: JPEG }
+  const draw = async (text: string, columns: number) => {
+    const ui = await $.ui.mount({ ...message(text), viewport: { columns, rows: 40 } })
+    expect(await ui.find({ type: 'Image' })).toBeDefined()
+    await ui.unmount()
+  }
+  await draw('`/shots/p.jpg`', 80)
+  await draw('`/shots/p.jpg`', 81)
+  expect(runs.length).toBe(2)
+  await draw('`/shots/p.jpg` `/shots/q.jpg`', 81)
+  expect(runs.length).toBe(4)
+})
+
+test('a reply shows its first four pictures', async ($, on) => {
+  const { files } = stand(on, { TERM: 'xterm-ghostty' })
+  for (const n of [1, 2, 3, 4, 5]) files[`/shots/${n}.png`] = files[PATH]!
+  const ui = await $.ui.mount(message([1, 2, 3, 4, 5].map(n => `\`/shots/${n}.png\``).join(' ')))
+  expect(await ui.find({ type: 'Link', text: /4\.png/ })).toBeDefined()
+  expect(await ui.find({ type: 'Link', text: /5\.png/ })).toBeUndefined()
   await ui.unmount()
 })

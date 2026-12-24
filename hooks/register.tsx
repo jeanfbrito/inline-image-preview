@@ -16,7 +16,8 @@ const gallery = atom({ plugin: 'inline-image-preview', key: 'gallery' } as const
   shape: 'gallery-1',
 })
 
-type Pixels = { path: string; file: string; width: number; height: number; generation: number }
+type Size = { width: number; height: number }
+type Pixels = Size & { path: string; file: string; generation: number }
 type Picture =
   | Pixels
   | { path: string; lines: Run[][] }
@@ -65,10 +66,10 @@ const readBytes = async ($: EngineInterface, path: string, length?: number) =>
   Uint8Array.fromBase64((await $.fs.read(path, { as: 'bytes', length })).base64)
 
 /** The scale at which a picture fills a box. */
-const fit = (size: { width: number; height: number }, width: number, height: number) =>
+const fit = (size: Size, width: number, height: number) =>
   Math.min(width / size.width, height / size.height)
 
-async function load($: EngineInterface, path: string, mtimeMs: number, columns: number, rows: number, characters = MAX_CHARACTERS): Promise<Picture> {
+async function load($: EngineInterface, path: string, mtimeMs: number, columns: number, rows: number, characters: number): Promise<Picture> {
   const temp = (await $.env.get('TMPDIR')) || (await $.env.get('TEMP')) || '/tmp'
   const target = `${temp.replace(/[\\/]$/, '')}/claude-inline-image-${crypto.randomUUID()}`
   const made: string[] = []
@@ -160,25 +161,27 @@ async function imageFiles($: EngineInterface, text: string) {
   const files = new Map<string, number>()
   const home = (await $.env.get('HOME')) || (await $.env.get('USERPROFILE')) || '~'
   for (const path of imagePaths(text, home)) {
+    if (files.size === MAX_IMAGES) break
     const stat = await $.fs.stat(path, { resolve: true }).catch(() => undefined)
     if (stat?.kind === 'file' && stat.realPath && isImageFile(stat.realPath)) files.set(stat.realPath, stat.mtimeMs)
   }
-  return [...files].slice(0, MAX_IMAGES)
+  return [...files]
 }
 
-const pictures = ($: EngineInterface, files: [string, number][], columns: number) =>
-  Promise.all(
-    files.map(([path, mtimeMs]) =>
-      load($, path, mtimeMs, columns, MAX_ROWS, MAX_CHARACTERS / files.length).catch(e => failed(path, e)),
-    ),
+/** One file as a picture, loaded once. A file the terminal reads serves every size; blocks are made for one. */
+async function picture($: EngineInterface, loaded: Map<string, Promise<Picture>>, [path, mtimeMs]: [string, number], columns: number, rows: number, characters: number) {
+  const size = (await hasPixels($)) ? '' : `${columns}x${rows} ${characters}`
+  return once(loaded, `${size} ${mtimeMs} ${path}`, () =>
+    load($, path, mtimeMs, columns, rows, characters).catch(e => failed(path, e)),
   )
+}
 
 /** Coloured text and not a Raster, whose 1024 colour pairs are too few for a photo. */
 const blocks = (Text: any, lines: Run[][]) =>
   lines.map(line => <Text>{line.map(({ text, ...colors }) => <Text {...colors}>{text}</Text>)}</Text>)
 
 /** A picture's box of cells, within a room; `max` 1 keeps a small one at its own size. */
-function imageProps(p: Pixels, cell: { width: number; height: number }, columns: number, rows: number, max = Infinity) {
+function imageProps(p: Pixels, cell: Size, columns: number, rows: number, max = Infinity) {
   const scale = Math.min(max, fit(p, columns * cell.width, rows * cell.height))
   return {
     source: { file: p.file, format: 'png' as const, generation: p.generation },
@@ -189,10 +192,9 @@ function imageProps(p: Pixels, cell: { width: number; height: number }, columns:
 }
 
 export const register: Register = on => {
-  // A message draws again on each scroll; its pictures are loaded once per width, until a file changes.
-  const loaded = new Map<string, Promise<Picture[]>>()
-  const large = new Map<string, Promise<Picture>>()
-  const seen = new Map<string, Picture>() // what the gallery walks, in the order first drawn
+  // A message draws again on each scroll; a picture is loaded once, until its file changes.
+  const loaded = new Map<string, Promise<Picture>>()
+  const seen = new Set<string>() // what the gallery walks, in the order first drawn
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     const message = await next(e)
@@ -201,14 +203,14 @@ export const register: Register = on => {
     const columns = Math.max(16, Math.min(MAX_COLUMNS, (e.viewport?.columns ?? 80) - 4))
     const files = await imageFiles($, e.props.text).catch(() => [])
     if (files.length === 0) return message
-    const key = `${columns} ${JSON.stringify(files)}`
-    const found = await once(loaded, key, () => pictures($, files, columns)).catch(() => [])
+    const share = MAX_CHARACTERS / files.length
+    const found = await Promise.all(files.map(file => picture($, loaded, file, columns, MAX_ROWS, share))).catch(() => [])
     if (found.length === 0) return message
 
-    for (const p of found) if (!('error' in p)) seen.set(p.path, p)
+    for (const p of found) if (!('error' in p)) seen.add(p.path)
     const { Box, Text, Link, Image, Button } = $.ui.resolve(e)
     const cell = await cellPixels($)
-    const open = (path: string) => () => show($, [...seen.keys()], [...seen.keys()].indexOf(path))
+    const open = (path: string) => () => show($, [...seen], [...seen].indexOf(path))
     const draw = (p: Picture, i: number) => {
       if ('error' in p) return <Text dimColor>Not drawn: {p.error}</Text>
       if ('lines' in p)
@@ -250,15 +252,9 @@ export const register: Register = on => {
     const columns = Math.min(255, Math.max(1, e.props.bodyColumns))
     const rows = Math.min(255, Math.max(1, e.props.scroll.bodyRows - 2))
     const stat = await $.fs.stat(path).catch(() => undefined)
-    const key = `${columns}x${rows} ${stat?.mtimeMs} ${path}`
-    // A file the terminal reads serves every size; blocks are made for one.
-    const small = seen.get(path)
-    const p =
-      small && 'file' in small && small.generation === Math.floor(stat?.mtimeMs ?? 0)
-        ? small
-        : await once(large, key, () => load($, path, stat?.mtimeMs ?? 0, columns, rows).catch(e => failed(path, e))).catch(
-            (e): Picture => ({ path, error: String(e?.message ?? e) }),
-          )
+    const p = await picture($, loaded, [path, stat?.mtimeMs ?? 0], columns, rows, MAX_CHARACTERS).catch(
+      (e): Picture => ({ path, error: String(e?.message ?? e) }),
+    )
 
     return (
       <Box flexDirection="column" alignItems="center">
