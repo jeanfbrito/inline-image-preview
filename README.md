@@ -9,7 +9,9 @@
 
 ## Install
 
-You need Claude Code 2.1.292 or later, on macOS or Windows. At the prompt of Claude Code in a terminal:
+You need Claude Code 2.1.292 or later, on macOS or Windows. Any terminal works, but for real pictures on macOS use [Ghostty](https://ghostty.org). Most other terminals show the picture as colored blocks, with a button that opens the real one ([full list](#where-it-runs)).
+
+At the prompt of Claude Code in a terminal:
 
 ```
 /plugin install inline-image-preview --marketplace jeanfbrito/inline-image-preview
@@ -72,14 +74,15 @@ Clicks need the fullscreen layout of Claude Code. To turn it on, type `/tui full
 | --- | --- | --- |
 | Ghostty on macOS | Full quality | Yes |
 | kitty on macOS | Full quality, through the same graphics protocol | No |
+| Apple Terminal | Colored blocks | Pictures yes, clicks no |
 | Windows Terminal | Colored blocks | Yes |
-| Other terminals, tmux, SSH | Colored blocks | No |
+| Other terminals (iTerm2, VS Code), tmux, SSH | Colored blocks | No |
 
 Claude Code 2.1.358 is the version used for the tests. Mods are a new feature, and their API can change between versions.
 
 Linux is not supported yet. The mod converts files with tools that only macOS and Windows include.
 
-Windows Terminal shows real pictures only through Sixel, and the mod API has no Sixel output. For each character, the mod selects the block shape and the two colors that fit the picture best. You can recognize the scene, but you cannot read small text. Click `[ open in viewer ]` to see the real picture.
+Windows Terminal shows real pictures only through Sixel, and the mod API has no Sixel output. In a terminal with colored blocks, for each character, the mod selects the block shape and the two colors that fit the picture best. You can recognize the scene, but you cannot read small text. Click `[ open in viewer ]` to see the real picture.
 
 ![A picture drawn with colored blocks, as Windows Terminal shows it, with the open bigger and open in viewer buttons below it.](docs/windows-terminal.png)
 
