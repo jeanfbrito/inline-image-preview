@@ -138,20 +138,23 @@ async function cellPixels($: EngineInterface) {
   return value ?? { width: 8, height: 16 }
 }
 
-async function pictures($: EngineInterface, text: string, columns: number) {
+/** The image files a text names that exist now, each with the time of its last change. */
+async function imageFiles($: EngineInterface, text: string) {
   const files = new Map<string, number>()
   const home = (await $.env.get('HOME')) || (await $.env.get('USERPROFILE')) || '~'
   for (const path of imagePaths(text, home)) {
     const stat = await $.fs.stat(path, { resolve: true }).catch(() => undefined)
     if (stat?.kind === 'file' && stat.realPath && isImageFile(stat.realPath)) files.set(stat.realPath, stat.mtimeMs)
   }
-  const shown = [...files].slice(0, MAX_IMAGES)
-  return Promise.all(
-    shown.map(([path, mtimeMs]) =>
-      load($, path, mtimeMs, columns, MAX_ROWS, MAX_CHARACTERS / shown.length).catch(e => failed(path, e)),
+  return [...files].slice(0, MAX_IMAGES)
+}
+
+const pictures = ($: EngineInterface, files: [string, number][], columns: number) =>
+  Promise.all(
+    files.map(([path, mtimeMs]) =>
+      load($, path, mtimeMs, columns, MAX_ROWS, MAX_CHARACTERS / files.length).catch(e => failed(path, e)),
     ),
   )
-}
 
 /** Coloured text and not a Raster, whose 1024 colour pairs are too few for a photo. */
 const blocks = (Text: any, lines: Run[][]) =>
@@ -169,7 +172,7 @@ function imageProps(p: Pixels, cell: { width: number; height: number }, columns:
 }
 
 export const register: Register = on => {
-  // A message draws again on each scroll; its pictures are loaded once per width.
+  // A message draws again on each scroll; its pictures are loaded once per width, until a file changes.
   const loaded = new Map<string, Promise<Picture[]>>()
   const large = new Map<string, Promise<Picture>>()
   const seen = new Map<string, Picture>() // what the gallery walks, in the order first drawn
@@ -179,8 +182,10 @@ export const register: Register = on => {
     if (e.surface !== 'terminal' || !IMAGE_NAME.test(e.props.text)) return message
 
     const columns = Math.max(16, Math.min(MAX_COLUMNS, (e.viewport?.columns ?? 80) - 4))
-    const key = `${columns} ${e.props.text}`
-    const found = await once(loaded, key, () => pictures($, e.props.text, columns)).catch(() => [])
+    const files = await imageFiles($, e.props.text).catch(() => [])
+    if (files.length === 0) return message
+    const key = `${columns} ${JSON.stringify(files)}`
+    const found = await once(loaded, key, () => pictures($, files, columns)).catch(() => [])
     if (found.length === 0) return message
 
     for (const p of found) if (!('error' in p)) seen.set(p.path, p)

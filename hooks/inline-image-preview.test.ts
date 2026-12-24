@@ -2,13 +2,18 @@ import { expect, test } from 'claude-code/testing'
 import { bmpToLines, imagePaths, pngSize, isImageFile } from './image'
 
 const PATH = '/shots/My Project/a.png'
-const PNG = new Uint8Array(24)
-PNG.set([0x89, 0x50, 0x4e, 0x47])
-new DataView(PNG.buffer).setUint32(16, 1920)
-new DataView(PNG.buffer).setUint32(20, 1080)
+const png = (width: number, height: number) => {
+  const head = new Uint8Array(24)
+  head.set([0x89, 0x50, 0x4e, 0x47])
+  new DataView(head.buffer).setUint32(16, width)
+  new DataView(head.buffer).setUint32(20, height)
+  return head
+}
+const PNG = png(1920, 1080)
+const JPEG = new Uint8Array(24)
+JPEG.set([0xff, 0xd8, 0xff])
 
-// 2 x 3, 24 bit, bottom up: red and green over blue and white over black and black.
-// 8 by 16 pixels, so 2 by 2 characters: a checker, plain green; a thin left bar, a thin floor. Blue, green, red bytes, last row first.
+// 24 bit, 8 by 16 pixels, so 2 by 2 characters: a checker, plain green; a thin left bar, a thin floor. Blue, green, red bytes, last row first.
 const BMP = new Uint8Array(54 + 8 * 3 * 16)
 const bmp = new DataView(BMP.buffer)
 bmp.setUint32(10, 54, true)
@@ -65,22 +70,34 @@ test('a BMP becomes the blocks and colours nearest to it, equal neighbours joine
   ])
 })
 
-// On Windows the engine hands a hook `C:\\shots\\...` for this path.
-const isShot = (path: string) => path.replace(/^[A-Z]:/, '').replace(/\\/g, '/') === PATH
+// On Windows the engine hands a hook `C:\\shots\\...` for a path.
+const local = (path: string) => path.replace(/^[A-Z]:/, '').replace(/\\/g, '/')
 
+/** A machine with one picture; a test may change its files, and what a conversion to PNG gives. */
 const stand = (on: any, env: Record<string, string>, runs: string[][] = [], cancelled = 0) => {
+  const files: Record<string, { size: number; mtimeMs: number; head: Uint8Array }> = {
+    [PATH]: { size: 9, mtimeMs: 7, head: PNG },
+  }
+  const machine = { files, png: PNG, removed: [] as string[] }
   on('env.get', (_: unknown, e: any) => ({ value: env[e.name] }))
   on('fs.stat', (_: unknown, e: any) => {
-    if (!isShot(e.path)) return { deny: 'ENOENT' }
-    return { value: { kind: 'file', size: 9, mtimeMs: 7, isLink: false, realPath: PATH } }
+    const file = files[local(e.path)]
+    if (!file) return { deny: 'ENOENT' }
+    return { value: { kind: 'file', size: file.size, mtimeMs: file.mtimeMs, isLink: false, realPath: local(e.path) } }
   })
-  on('fs.read', (_: unknown, e: any) => ({ value: { base64: (isShot(e.path) ? PNG : BMP).toBase64() } }))
-  on('fs.remove', () => ({ value: undefined }))
+  on('fs.read', (_: unknown, e: any) => ({
+    value: { base64: (files[local(e.path)]?.head ?? (e.path.endsWith('.png') ? machine.png : BMP)).toBase64() },
+  }))
+  on('fs.remove', (_: unknown, e: any) => {
+    machine.removed.push(local(e.path))
+    return { value: undefined }
+  })
   on('process.run', (_: unknown, e: any) => {
     runs.push(e.argv)
     if (runs.length <= cancelled) return { deny: 'aborted' }
     return { value: { exitCode: 0, stdout: '', stderr: '' } }
   })
+  return machine
 }
 
 test('Ghostty gets the file as an Image', async ($, on) => {
@@ -172,4 +189,21 @@ test('only a file that is an image by its real name is drawn or opened', async (
   const ui = await $.ui.mount(message(`Here: \`${PATH}\``))
   expect(await ui.find({ type: 'Button' })).toBeUndefined()
   await ui.unmount()
+})
+
+test('a file that appears or changes after the first draw is drawn as it is now', async ($, on) => {
+  const { files } = stand(on, { TERM: 'xterm-ghostty' })
+  const shot = files[PATH]!
+  const generation = async () => {
+    const ui = await $.ui.mount(message(`Here: \`${PATH}\``))
+    const image = await ui.find({ type: 'Image' })
+    await ui.unmount()
+    return (image?.props as any)?.source.generation
+  }
+  delete files[PATH]
+  expect(await generation()).toBeUndefined()
+  files[PATH] = shot
+  expect(await generation()).toBe(7)
+  files[PATH] = { ...shot, mtimeMs: 8 }
+  expect(await generation()).toBe(8)
 })
