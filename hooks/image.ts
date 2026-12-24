@@ -5,22 +5,24 @@ export const IMAGE_NAME = new RegExp(EXT, 'i')
 const PATTERNS = [
   `\`([^\`\\n]+${EXT})\``, // `code span`
   `\\]\\(<?([^)>\\n]+${EXT})>?\\)`, // ![alt](path)
-  `((?:(?<![A-Za-z])[A-Za-z]:[\\\\/]|~?/)[^\\n\`"<>|?*]*?${EXT})(?!\\w|\\.\\w)`, // absolute, spaces allowed
-  `([^\\s\`"'()<>\\[\\]]+${EXT})(?!\\w|\\.\\w)`, // bare word
+  // absolute, spaces allowed; a lookahead, so an earlier path on the line does not swallow a later one
+  `(?=((?:(?<![A-Za-z])[A-Za-z]:[\\\\/]|(?<![\\w/\\\\.~]|\\b[A-Za-z]:)~?/(?!/))[^\\n\`"<>|?*]*?${EXT})(?!\\w|\\.\\w))`,
+  `([^\\s\`"'()<>\\[\\]*|]+${EXT})(?!\\w|\\.\\w)`, // bare word
 ].map(source => new RegExp(source, 'gi'))
 
 /** Every spelling in `text` that may be an image path, in reading order. */
 export function imagePaths(text: string, home: string): string[] {
   const found = PATTERNS.flatMap(pattern =>
-    [...text.matchAll(pattern)].map(m => ({ at: m.index + m[0].indexOf(m[1]!), path: m[1]! })),
+    [...text.matchAll(pattern)].map(m => ({ at: m.index + Math.max(0, m[0].indexOf(m[1]!)), path: m[1]! })),
   ).sort((a, b) => a.at - b.at)
   const paths = found
-    .map(({ path }) => {
+    .flatMap(({ path }) => {
       if (/^file:/i.test(path)) path = path.replace(/^file:\/\/(?:\/(?=[A-Za-z]:))?/i, '')
+      const spellings = [path]
       if (/%[0-9a-f]{2}/i.test(path)) {
-        try { path = decodeURIComponent(path) } catch { /* a literal % in a name */ }
+        try { spellings.push(decodeURIComponent(path)) } catch { /* a literal % in a name */ }
       }
-      return path.replace(/^~(?=[\\/])/, home)
+      return spellings.map(spelling => spelling.replace(/^~(?=[\\/])/, home))
     })
     // Last, once decoded: on Windows a look at \\host\x.png sends that host the person's login hash.
     .filter(path => !/^(?:[a-z]{2,}:[\\/]{2}|[\\/]{2}|[\\/]\?\?)/i.test(path))

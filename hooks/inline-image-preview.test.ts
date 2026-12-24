@@ -39,6 +39,13 @@ test('paths: spaces, Windows, links, home, and no urls', async () => {
   expect(imagePaths('`C:\\\\a\\\\b.png`', '/h')).toContain('C:\\\\a\\\\b.png')
   expect(imagePaths('see ~/x.jpg.', '/h')).toContain('/h/x.jpg')
   expect(imagePaths('see out/x.png, done', '/h')).toContain('out/x.png')
+  expect(imagePaths('**out/x.png** |out/y.png|', '/h')).toEqual(['out/x.png', 'out/y.png'])
+  const spaced = '/tmp/My Shots/a.png'
+  for (const before of ['see https://x.com/y and ', 'png/jpeg: ', 'from /tmp/in.mov to ', 'saved:'])
+    expect(imagePaths(before + spaced, '/h')).toContain(spaced)
+  expect(imagePaths('../s/a.png', '/h')).toEqual(['../s/a.png'])
+  expect(imagePaths('D:/s/a.png', '/h')).toEqual(['D:/s/a.png'])
+  expect(imagePaths('`/s/a%20b.png`', '/h')).toEqual(['/s/a%20b.png', '/s/a b.png'])
   expect(imagePaths('https://a.com/b.png', '/h').filter(p => /^http|^\/\//.test(p))).toEqual([])
 })
 
