@@ -63,7 +63,7 @@ async function convert($: EngineInterface, from: string, to: string, format: 'pn
 }
 
 const readBytes = async ($: EngineInterface, path: string, length?: number) =>
-  Uint8Array.fromBase64((await $.fs.read(path, { as: 'bytes', length })).base64)
+  Uint8Array.from(atob((await $.fs.read(path, { as: 'bytes', length })).base64), char => char.charCodeAt(0))
 
 /** The scale at which a picture fills a box. */
 const fit = (size: Size, width: number, height: number) =>

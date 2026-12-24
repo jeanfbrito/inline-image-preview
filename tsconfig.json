@@ -1,4 +1,3 @@
 {
-  "extends": "./.claude-plugin/types/tsconfig.json",
-  "compilerOptions": { "lib": ["esnext"] }
+  "extends": "./.claude-plugin/types/tsconfig.json"
 }

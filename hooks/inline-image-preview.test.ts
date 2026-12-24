@@ -97,7 +97,7 @@ const stand = (on: any, env: Record<string, string>, runs: string[][] = [], canc
     return { value: { kind: 'file', size: file.size, mtimeMs: file.mtimeMs, isLink: false, realPath: file.realPath ?? local(e.path) } }
   })
   on('fs.read', (_: unknown, e: any) => ({
-    value: { base64: (files[local(e.path)]?.head ?? (e.path.endsWith('.png') ? machine.png : BMP)).toBase64() },
+    value: { base64: btoa(String.fromCharCode(...(files[local(e.path)]?.head ?? (e.path.endsWith('.png') ? machine.png : BMP)))) },
   }))
   on('fs.remove', (_: unknown, e: any) => {
     machine.removed.push(local(e.path))
