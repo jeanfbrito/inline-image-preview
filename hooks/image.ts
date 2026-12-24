@@ -6,7 +6,7 @@ const PATTERNS = [
   `\`([^\`\\n]+${EXT})\``, // `code span`
   `\\]\\(<?([^)>\\n]+${EXT})>?\\)`, // ![alt](path)
   // absolute, spaces allowed; a lookahead, so an earlier path on the line does not swallow a later one
-  `(?=((?:(?<![A-Za-z])[A-Za-z]:[\\\\/]|(?<![\\w/\\\\.~]|\\b[A-Za-z]:)~?/(?!/))[^\\n\`"<>|?*]*?${EXT})(?!\\w|\\.\\w))`,
+  `(?=((?:(?<![A-Za-z])[A-Za-z]:[\\\\/]|(?<![\\w/\\\\.~]|\\b[A-Za-z]:)~?/(?![/\\s]))[^\\n\`"<>|?*]*?${EXT})(?!\\w|\\.\\w))`,
   `([^\\s\`"'()<>\\[\\]*|]+${EXT})(?!\\w|\\.\\w)`, // bare word
 ].map(source => new RegExp(source, 'gi'))
 
