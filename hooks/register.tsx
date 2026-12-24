@@ -92,7 +92,8 @@ async function load($: EngineInterface, path: string, mtimeMs: number, columns: 
   try {
     let file = path
     if ((await $.fs.stat(path)).size > MAX_BYTES) throw new Error('larger than 64 MB')
-    let size = pngSize(await readBytes($, file, 24))
+    const head = await readBytes($, file, 24)
+    let size = pngSize(head)
     if (!size) {
       let upright = path
       if (!/^[A-Za-z]:/.test(path)) {
@@ -100,7 +101,9 @@ async function load($: EngineInterface, path: string, mtimeMs: number, columns: 
         const { stdout } = await $.process.run(['/usr/bin/sips', '-g', 'pixelWidth', '-g', 'pixelHeight', path])
         const [width, height] = [...stdout.matchAll(/^ +pixel\w+: (\d+)$/gm)].map(m => Number(m[1]))
         if (width! * height! > MAX_PIXELS) throw new Error(TOO_LARGE)
-        upright = await converted(path, 'bmp')
+        // A BMP has no rotation, and sips would take the unused fourth byte of its pixels for alpha.
+        const isBmp = head[0] === 0x42 && head[1] === 0x4d
+        if (!isBmp) upright = await converted(path, 'bmp')
       }
       file = await converted(upright, 'png') // left in the temp folder: the terminal reads it by name
       if (upright !== path) await $.fs.remove(upright)

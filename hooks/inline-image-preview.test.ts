@@ -15,6 +15,7 @@ JPEG.set([0xff, 0xd8, 0xff])
 
 // 24 bit, 8 by 16 pixels, so 2 by 2 characters: a checker, plain green; a thin left bar, a thin floor. Blue, green, red bytes, last row first.
 const BMP = new Uint8Array(54 + 8 * 3 * 16)
+BMP.set([0x42, 0x4d])
 const bmp = new DataView(BMP.buffer)
 bmp.setUint32(10, 54, true)
 bmp.setInt32(18, 8, true)
@@ -352,5 +353,15 @@ test('a photo over 100 megapixels is refused before it is unpacked', async ($, o
   const ui = await $.ui.mount(message('Here: `/shots/p.jpg`'))
   expect(await ui.find({ type: 'Text', text: /100 megapixels/ })).toBeDefined()
   expect(runs.length).toBe(1)
+  await ui.unmount()
+})
+
+test('a BMP is converted to PNG in one step', async ($, on) => {
+  const runs: string[][] = []
+  const { files } = stand(on, { TERM: 'xterm-ghostty' }, runs)
+  files['/shots/p.bmp'] = { size: 9, mtimeMs: 7, head: BMP }
+  const ui = await $.ui.mount(message('Here: `/shots/p.bmp`'))
+  expect(await ui.find({ type: 'Image' })).toBeDefined()
+  expect(runs.slice(1).map(argv => argv[3])).toEqual(['png'])
   await ui.unmount()
 })
