@@ -91,7 +91,7 @@ Some risk stays. macOS, Windows or your terminal decodes each picture automatica
 
 | What you see | Cause |
 | --- | --- |
-| Only the path | The file does not exist at that path, or the session started before you installed the mod |
+| Only the path | The file does not exist at that path, its type is not supported, the reply names more than four pictures, or the session started before you installed the mod |
 | `Not drawn:` and a reason | The file is damaged, too large, or not an image, or it is a WebP file on Windows |
 | A click does nothing | The fullscreen layout is off. Type `/tui fullscreen`. |
 | Colored blocks in Ghostty or kitty | The session runs in tmux or through SSH |
