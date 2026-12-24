@@ -7,9 +7,18 @@
 
 ![A Claude Code reply in the terminal. It names two files, and each picture is drawn below the text with its file name as a link.](docs/inline.png)
 
-## Install
+## What you need
 
-You need Claude Code 2.1.292 or later, on macOS or Windows. Any terminal works, but for real pictures on macOS use [Ghostty](https://ghostty.org). Most other terminals show the picture as colored blocks, with a button that opens the real one ([full list](#where-it-runs)).
+- **macOS or Windows.** Linux is not supported yet.
+- **Claude Code 2.1.292 or later**, in a terminal. To see your version, run `claude --version`.
+- **Any terminal.** The terminal decides how the picture looks:
+  - [Ghostty](https://ghostty.org) on macOS shows the real picture. kitty uses the same method, but it is not tested.
+  - Apple Terminal, Windows Terminal and most others show the picture as colored blocks, with a button that opens the real one. tmux and SSH also give colored blocks.
+- **The fullscreen layout of Claude Code**, only for clicks and the gallery. To turn it on, type `/tui fullscreen`.
+
+You do not need to install other tools. The mod uses what macOS and Windows include. See [the full list of terminals](#where-it-runs).
+
+## Install
 
 At the prompt of Claude Code in a terminal:
 
