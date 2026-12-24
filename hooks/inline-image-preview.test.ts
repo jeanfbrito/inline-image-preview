@@ -276,6 +276,7 @@ test('a photo goes through BMP, which applies its rotation, and a refused one le
   const ui = await $.ui.mount(message('Here: `/shots/p.jpg`'))
   expect(await ui.find({ type: 'Text', text: /100 megapixels/ })).toBeDefined()
   expect(runs.slice(1).map(argv => argv[3])).toEqual(['bmp', 'png'])
+  expect(runs.slice(1).map(argv => argv.includes('-m'))).toEqual([true, false])
   const made = runs.slice(1).map(argv => local(argv.at(-1)!))
   expect(made.every(file => machine.removed.includes(file))).toBe(true)
   await ui.unmount()
@@ -347,7 +348,7 @@ test('a photo over 100 megapixels is refused before it is unpacked', async ($, o
   const runs: string[][] = []
   const machine = stand(on, { TERM: 'xterm-ghostty' }, runs)
   machine.files['/shots/p.jpg'] = { size: 9, mtimeMs: 7, head: JPEG }
-  machine.stdout = '/shots/p.jpg\n  pixelWidth: 30000\n  pixelHeight: 30000\n'
+  machine.stdout = '/shots/x pixela: 1 pixelb: 1.jpg\n  pixelWidth: 30000\n  pixelHeight: 30000\n'
   const ui = await $.ui.mount(message('Here: `/shots/p.jpg`'))
   expect(await ui.find({ type: 'Text', text: /100 megapixels/ })).toBeDefined()
   expect(runs.length).toBe(1)

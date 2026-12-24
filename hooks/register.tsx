@@ -52,6 +52,9 @@ async function hasPixels($: EngineInterface) {
 const powershell = async ($: EngineInterface) =>
   `${(await $.env.get('SystemRoot')) || 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
 
+// Without a colour profile to match, sips writes a picture that has a palette as a BMP with no header.
+const SRGB = ['-m', '/System/Library/ColorSync/Profiles/sRGB Profile.icc']
+
 /** Converts with what the system ships: sips on macOS, System.Drawing on Windows. */
 async function convert($: EngineInterface, from: string, to: string, format: 'png' | 'bmp', size?: Size) {
   const isWindows = /^[A-Za-z]:/.test(from)
@@ -59,7 +62,12 @@ async function convert($: EngineInterface, from: string, to: string, format: 'pn
     ? await $.process.run([await powershell($), '-NoProfile', '-NonInteractive', '-Command', POWERSHELL], {
         env: { IMG_IN: from, IMG_OUT: to, IMG_MAX: String(size ? Math.max(size.width, size.height) : 1e6) },
       })
-    : await $.process.run(['/usr/bin/sips', '-s', 'format', format, ...(size ? ['-z', String(size.height), String(size.width)] : []), from, '--out', to])
+    : await $.process.run([
+        ...['/usr/bin/sips', '-s', 'format', format],
+        ...(format === 'bmp' ? SRGB : []),
+        ...(size ? ['-z', String(size.height), String(size.width)] : []),
+        ...[from, '--out', to],
+      ])
   if (exitCode !== 0) throw new Error(stderr.trim().split('\n')[0] || `exit code ${exitCode}`)
 }
 
@@ -90,7 +98,7 @@ async function load($: EngineInterface, path: string, mtimeMs: number, columns: 
       if (!/^[A-Za-z]:/.test(path)) {
         // sips applies a photo's rotation only on the way to BMP, which is not compressed: look at the size first.
         const { stdout } = await $.process.run(['/usr/bin/sips', '-g', 'pixelWidth', '-g', 'pixelHeight', path])
-        const [width, height] = [...stdout.matchAll(/pixel\w+: (\d+)/g)].map(m => Number(m[1]))
+        const [width, height] = [...stdout.matchAll(/^ +pixel\w+: (\d+)$/gm)].map(m => Number(m[1]))
         if (width! * height! > MAX_PIXELS) throw new Error(TOO_LARGE)
         upright = await converted(path, 'bmp')
       }
