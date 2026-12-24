@@ -33,13 +33,13 @@ Ask Claude for something that makes an image: a screenshot, a chart, a render. I
 Reply with only this path: ~/Pictures/example.png
 ```
 
-The mod reads PNG, JPEG, GIF, WebP and BMP files. A GIF shows as a still picture. Paths can be absolute, relative to the project, or start with `~`. They can contain spaces, and Windows paths work. A reply shows its first four pictures.
+The mod reads PNG, JPEG, GIF and BMP files, and on macOS also WebP. A GIF shows as a still picture. Paths can be absolute, relative to the project, or start with `~`. They can contain spaces, and Windows paths work. A reply shows its first four pictures.
 
 ### The gallery
 
 ![The gallery fills the terminal window with one picture. Below it are the controls: previous, next, open in viewer and close.](docs/gallery.png)
 
-Click a picture to open the gallery. In Windows Terminal, use the two buttons below the picture. `[ open bigger ]` opens the gallery. `[ open in viewer ]` opens the file in the image viewer of your system.
+Click a picture to open the gallery. Where the picture is drawn with colored blocks, use the two buttons below it. `[ open bigger ]` opens the gallery. `[ open in viewer ]` opens the file in the image viewer of your system.
 
 | Key | Action |
 | --- | --- |
@@ -75,7 +75,7 @@ A mod runs with your user permissions, so read this before you install one. The 
 | Reads image files that a reply names | To draw them. This occurs without a permission prompt. The mod does not send the picture to Claude. |
 | Runs `/usr/bin/sips` or Windows PowerShell | To convert and resize pictures |
 | Runs `/usr/bin/open` or PowerShell `Invoke-Item` | Only when you click `[ open in viewer ]` or press `o` |
-| Writes to the temporary folder | Converted copies of pictures |
+| Writes to the temporary folder | Converted copies of pictures. In Ghostty and kitty they stay there until the system cleans the folder. |
 | Network | The mod makes no network requests |
 
 The text of a reply can come from a file or a page that you do not control. For this reason, the mod:
@@ -92,7 +92,7 @@ Some risk stays. macOS, Windows or your terminal decodes each picture automatica
 | What you see | Cause |
 | --- | --- |
 | Only the path | The file does not exist at that path, or the session started before you installed the mod |
-| `Not drawn:` and a reason | The file is damaged, too large, or not an image |
+| `Not drawn:` and a reason | The file is damaged, too large, or not an image, or it is a WebP file on Windows |
 | A click does nothing | The fullscreen layout is off. Type `/tui fullscreen`. |
 | Colored blocks in Ghostty or kitty | The session runs in tmux or through SSH |
 | An empty box in an old chat | The system removed the converted copy from the temporary folder. Start the session again. |
