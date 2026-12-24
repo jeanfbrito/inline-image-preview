@@ -62,10 +62,10 @@ Clicks need the fullscreen layout of Claude Code. To turn it on, type `/tui full
 | --- | --- | --- |
 | Ghostty on macOS | Full quality | Yes |
 | kitty on macOS | Full quality, through the same graphics protocol | No |
-| Windows Terminal | Colored blocks | Pictures yes, clicks no |
+| Windows Terminal | Colored blocks | Yes |
 | Other terminals, tmux, SSH | Colored blocks | No |
 
-The terminals in the table were tested with Claude Code 2.1.346. The automated tests pass on 2.1.358. Mods are a new feature, and their API can change between versions.
+Claude Code 2.1.358 is the version used for the tests. Mods are a new feature, and their API can change between versions.
 
 Linux is not supported yet. The mod converts files with tools that only macOS and Windows include.
 
