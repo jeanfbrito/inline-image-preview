@@ -10,6 +10,7 @@ const MAX_ROWS = 30
 const MAX_CHARACTERS = 9000 // of blocks in one drawing: each takes two nodes, and a tree holds 20000
 const MAX_BYTES = 64 * 1024 * 1024
 const MAX_PIXELS = 100_000_000 // a small file can unpack to gigabytes
+const TOO_LARGE = 'more than 100 megapixels'
 const PANE = 'gallery'
 
 const gallery = atom({ plugin: 'inline-image-preview', key: 'gallery' } as const, { paths: [], index: 0 } as Gallery, {
@@ -83,18 +84,22 @@ async function load($: EngineInterface, path: string, mtimeMs: number, columns: 
   try {
     let file = path
     if ((await $.fs.stat(path)).size > MAX_BYTES) throw new Error('larger than 64 MB')
-    const head = await readBytes($, file, 24)
-    let size = pngSize(head)
+    let size = pngSize(await readBytes($, file, 24))
     if (!size) {
-      // sips applies a photo's rotation only on the way to BMP; on Windows the script does it.
-      const isPhoto = head[0] === 0xff && head[1] === 0xd8 && !/^[A-Za-z]:/.test(path)
-      const upright = isPhoto ? await converted(path, 'bmp') : path
+      let upright = path
+      if (!/^[A-Za-z]:/.test(path)) {
+        // sips applies a photo's rotation only on the way to BMP, which is not compressed: look at the size first.
+        const { stdout } = await $.process.run(['/usr/bin/sips', '-g', 'pixelWidth', '-g', 'pixelHeight', path])
+        const [width, height] = [...stdout.matchAll(/pixel\w+: (\d+)/g)].map(m => Number(m[1]))
+        if (width! * height! > MAX_PIXELS) throw new Error(TOO_LARGE)
+        upright = await converted(path, 'bmp')
+      }
       file = await converted(upright, 'png') // left in the temp folder: the terminal reads it by name
-      if (isPhoto) await $.fs.remove(upright)
+      if (upright !== path) await $.fs.remove(upright)
       size = pngSize(await readBytes($, file, 24))
     }
     if (!size) throw new Error('not an image')
-    if (size.width * size.height > MAX_PIXELS) throw new Error('more than 100 megapixels')
+    if (size.width * size.height > MAX_PIXELS) throw new Error(TOO_LARGE)
     if (await hasPixels($)) return { path, file, ...size, generation: Math.floor(mtimeMs) }
 
     // A character is about twice as tall as wide, and is drawn from 4 by 8 pixels.

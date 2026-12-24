@@ -90,7 +90,7 @@ const stand = (on: any, env: Record<string, string>, runs: string[][] = [], canc
   const files: Record<string, { size: number; mtimeMs: number; head: Uint8Array; realPath?: string }> = {
     [PATH]: { size: 9, mtimeMs: 7, head: PNG },
   }
-  const machine = { files, png: PNG, removed: [] as string[], envs: [] as any[] }
+  const machine = { files, png: PNG, stdout: '', removed: [] as string[], envs: [] as any[] }
   on('env.get', (_: unknown, e: any) => ({ value: env[e.name] }))
   on('fs.stat', (_: unknown, e: any) => {
     const file = files[local(e.path)]
@@ -108,7 +108,7 @@ const stand = (on: any, env: Record<string, string>, runs: string[][] = [], canc
     runs.push(e.argv)
     machine.envs.push(e.init?.env)
     if (runs.length <= cancelled) return { deny: 'aborted' }
-    return { value: { exitCode: 0, stdout: '', stderr: '' } }
+    return { value: { exitCode: 0, stdout: machine.stdout, stderr: '' } }
   })
   return machine
 }
@@ -275,15 +275,15 @@ test('a photo goes through BMP, which applies its rotation, and a refused one le
   machine.png = png(20000, 20000)
   const ui = await $.ui.mount(message('Here: `/shots/p.jpg`'))
   expect(await ui.find({ type: 'Text', text: /100 megapixels/ })).toBeDefined()
-  expect(runs.map(argv => argv[3])).toEqual(['bmp', 'png'])
-  const made = runs.map(argv => local(argv.at(-1)!))
+  expect(runs.slice(1).map(argv => argv[3])).toEqual(['bmp', 'png'])
+  const made = runs.slice(1).map(argv => local(argv.at(-1)!))
   expect(made.every(file => machine.removed.includes(file))).toBe(true)
   await ui.unmount()
 })
 
 test('a photo is converted once, for each width and each list of files', async ($, on) => {
   const runs: string[][] = []
-  const { files } = stand(on, { TERM: 'xterm-ghostty' }, runs)
+  const { files, removed } = stand(on, { TERM: 'xterm-ghostty' }, runs)
   for (const name of ['p', 'q']) files[`/shots/${name}.jpg`] = { size: 9, mtimeMs: 7, head: JPEG }
   const draw = async (text: string, columns: number) => {
     const ui = await $.ui.mount({ ...message(text), viewport: { columns, rows: 40 } })
@@ -292,9 +292,11 @@ test('a photo is converted once, for each width and each list of files', async (
   }
   await draw('`/shots/p.jpg`', 80)
   await draw('`/shots/p.jpg`', 81)
-  expect(runs.length).toBe(2)
+  expect(runs.length).toBe(3)
   await draw('`/shots/p.jpg` `/shots/q.jpg`', 81)
-  expect(runs.length).toBe(4)
+  expect(runs.length).toBe(6)
+  // The large BMP goes, the PNG that the terminal reads stays.
+  expect(removed).toEqual(runs.map(argv => local(argv.at(-1)!)).filter(file => file.endsWith('.bmp')))
 })
 
 test('a reply shows its first four pictures', async ($, on) => {
@@ -338,5 +340,16 @@ test('Windows converts with its own PowerShell, and paths travel in the environm
   expect(/^C:\\Temp\/claude-inline-image-.*\.png$/.test(first.IMG_OUT)).toBe(true)
   expect(second.IMG_IN).toBe(first.IMG_OUT)
   expect(/\.bmp$/.test(second.IMG_OUT)).toBe(true)
+  await ui.unmount()
+})
+
+test('a photo over 100 megapixels is refused before it is unpacked', async ($, on) => {
+  const runs: string[][] = []
+  const machine = stand(on, { TERM: 'xterm-ghostty' }, runs)
+  machine.files['/shots/p.jpg'] = { size: 9, mtimeMs: 7, head: JPEG }
+  machine.stdout = '/shots/p.jpg\n  pixelWidth: 30000\n  pixelHeight: 30000\n'
+  const ui = await $.ui.mount(message('Here: `/shots/p.jpg`'))
+  expect(await ui.find({ type: 'Text', text: /100 megapixels/ })).toBeDefined()
+  expect(runs.length).toBe(1)
   await ui.unmount()
 })

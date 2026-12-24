@@ -83,7 +83,7 @@ The text of a reply can come from a file or a page that you do not control. For 
 - ignores network paths such as `\\server\share\x.png`, also when they are encoded. On Windows, a look at such a path can send your login hash to that server.
 - follows links, and draws or opens a file only if the real file has an image extension.
 - starts system tools by their full path.
-- refuses files larger than 64 MB and pictures larger than 100 megapixels. For formats other than PNG, it checks the pixel count after the conversion.
+- refuses files larger than 64 MB and pictures larger than 100 megapixels. On Windows, for formats other than PNG, it checks the pixel count after the conversion.
 
 Some risk stays. macOS, Windows or your terminal decodes each picture automatically, so a defect in those decoders applies here too. To report a security problem, use a [private advisory](https://github.com/jeanfbrito/inline-image-preview/security/advisories/new).
 
