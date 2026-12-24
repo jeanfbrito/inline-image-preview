@@ -23,7 +23,14 @@ From a shell:
 claude plugin install inline-image-preview --marketplace jeanfbrito/inline-image-preview
 ```
 
-The mod has no settings.
+To get a new version later:
+
+```sh
+claude plugin marketplace update inline-image-preview
+claude plugin update inline-image-preview@inline-image-preview
+```
+
+Then start a new session. The mod has no settings.
 
 ## Use
 
@@ -33,7 +40,7 @@ Ask Claude for something that makes an image: a screenshot, a chart, a render. I
 Reply with only this path: ~/Pictures/example.png
 ```
 
-The mod reads PNG, JPEG, GIF and BMP files, and on macOS also WebP. A GIF shows as a still picture. Paths can be absolute, relative to the project, or start with `~`. They can contain spaces, and Windows paths work. A reply shows its first four pictures.
+The mod reads PNG, JPEG, GIF and BMP files, and on macOS also WebP. A GIF shows as a still picture, and a photo that the camera stored on its side shows upright. Paths can be absolute, relative to the project, or start with `~`. They can contain spaces, and Windows paths work. A reply shows its first four pictures. If a file changes, the next draw of the reply shows the new picture.
 
 ### The gallery
 
@@ -58,7 +65,7 @@ Clicks need the fullscreen layout of Claude Code. To turn it on, type `/tui full
 | Windows Terminal | Colored blocks | Pictures yes, clicks no |
 | Other terminals, tmux, SSH | Colored blocks | No |
 
-Claude Code 2.1.346 is the version used for the tests. Mods are a new feature, and their API can change between versions.
+The terminals in the table were tested with Claude Code 2.1.346. The automated tests pass on 2.1.358. Mods are a new feature, and their API can change between versions.
 
 Linux is not supported yet. The mod converts files with tools that only macOS and Windows include.
 
@@ -95,6 +102,7 @@ Some risk stays. macOS, Windows or your terminal decodes each picture automatica
 | `Not drawn:` and a reason | The file is damaged, too large, or not an image, or it is a WebP file on Windows |
 | A click does nothing | The fullscreen layout is off. Type `/tui fullscreen`. |
 | Colored blocks in Ghostty or kitty | The session runs in tmux or through SSH |
+| A PNG on its side | The file has an EXIF rotation, which the mod applies to other formats but not yet to PNG |
 | An empty box in an old chat | The system removed the converted copy from the temporary folder. Start the session again. |
 
 To remove the mod, type `/plugin uninstall` and select it, or run this command in a shell:
@@ -109,6 +117,7 @@ claude plugin uninstall inline-image-preview@inline-image-preview
 git clone https://github.com/jeanfbrito/inline-image-preview
 claude --plugin-dir ./inline-image-preview   # run it for one session
 claude plugin test ./inline-image-preview    # run the tests
+claude plugin validate --strict ./inline-image-preview
 ```
 
 The pictures on this page are sample data, painted from the terminal output of real Claude Code sessions.
